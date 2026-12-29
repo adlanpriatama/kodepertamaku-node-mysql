@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Daftar Tugas Pribadi</title>
+    <style>
+        body { font-family: sans-serif; max-width: 500px; margin: 40px auto; padding: 0 15px; }
+        .hidden { display: none; }
+        form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+        .row { display: flex; flex-direction: row; gap: 8px; }
+        input { flex: 1; padding: 8px; font-size: 16px; }
+        button { padding: 8px 14px; cursor: pointer; }
+        ul { list-style: none; padding: 0; }
+        li { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-bottom: 1px solid #ddd; }
+        .selesai { text-decoration: line-through; color: gray; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+
+    <!-- HALAMAN LOGIN / REGISTER -->
+    <div id="auth-section">
+        <h2 id="auth-title">Login</h2>
+        <form id="auth-form">
+            <input type="text" id="username" placeholder="Username" required>
+            <input type="password" id="password" placeholder="Password" required>
+            <button type="submit" id="auth-btn">Masuk</button>
+        </form>
+        <p>
+            <span id="auth-switch-text">Belum punya akun?</span>
+            <a href="#" id="auth-switch-link">Daftar di sini</a>
+        </p>
+    </div>
+
+    <!-- HALAMAN TUGAS (SETELAH LOGIN) -->
+    <div id="app-section" class="hidden">
+        <div class="header">
+            <h3>Halo, <span id="user-display"></span></h3>
+            <button onclick="logout()">Logout</button>
+        </div>
+
+        <form id="form-tugas" class="row">
+            <input type="text" id="judul" placeholder="Tulis tugas baru..." required>
+            <button type="submit">Tambah</button>
+        </form>
+
+        <ul id="daftar-tugas"></ul>
+    </div>
+
+    <script>
+        let modeLogin = true;
+        const authSection = document.getElementById('auth-section');
+        const appSection = document.getElementById('app-section');
+
+        // Ganti mode Login <-> Register
+        document.getElementById('auth-switch-link').addEventListener('click', (e) => {
+            e.preventDefault();
+            modeLogin = !modeLogin;
+            document.getElementById('auth-title').innerText = modeLogin ? 'Login' : 'Register';
+            document.getElementById('auth-btn').innerText = modeLogin ? 'Masuk' : 'Daftar';
+            document.getElementById('auth-switch-text').innerText = modeLogin ? 'Belum punya akun?' : 'Sudah punya akun?';
+            document.getElementById('auth-switch-link').innerText = modeLogin ? 'Daftar di sini' : 'Login di sini';
+        });
+
+        // Proses Login / Register
+        document.getElementById('auth-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            const endpoint = modeLogin ? '/login' : '/register';
+
+            const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+
+            if (!res.ok) return alert(data.message || 'Terjadi kesalahan');
+
+            if (modeLogin) {
+                localStorage.setItem('token', data.token);
+                localStorage.setItem('username', data.username);
+                cekStatusLogin();
+            } else {
+                alert(data.message);
+                document.getElementById('auth-switch-link').click(); // Pindah ke form login
+            }
+        });
+
+        function logout() {
+            localStorage.removeItem('token');
+            localStorage.removeItem('username');
+            cekStatusLogin();
+        }
+
+        function cekStatusLogin() {
+            const token = localStorage.getItem('token');
+            if (token) {
+                authSection.classList.add('hidden');
+                appSection.classList.remove('hidden');
+                document.getElementById('user-display').innerText = localStorage.getItem('username');
+                muatTugas();
+            } else {
+                authSection.classList.remove('hidden');
+                appSection.classList.add('hidden');
+            }
+        }
+
+        // Helper header dengan Token
+        function authHeaders() {
+            return {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${localStorage.getItem('token')}`
+            };
+        }
+
+        async function muatTugas() {
+            const res = await fetch('/tugas', { headers: authHeaders() });
+            if (res.status === 401 || res.status === 403) return logout();
+
+            const data = await res.json();
+            const daftar = document.getElementById('daftar-tugas');
+            daftar.innerHTML = '';
+
+            data.forEach(item => {
+                const li = document.createElement('li');
+                li.innerHTML = `
+                    <span class="${item.status === 'selesai' ? 'selesai' : ''}">${item.judul}</span>
+                    <div>
+                        <button onclick="ubahStatus(${item.id}, '${item.judul}', '${item.status}')">
+                            ${item.status === 'selesai' ? 'Batal' : 'Selesai'}
+                        </button>
+                        <button onclick="hapusTugas(${item.id})">Hapus</button>
+                    </div>
+                `;
+                daftar.appendChild(li);
+            });
+        }
+
+        document.getElementById('form-tugas').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const input = document.getElementById('judul');
+            await fetch('/tugas', {
+                method: 'POST',
+                headers: authHeaders(),
+                body: JSON.stringify({ judul: input.value })
+            });
+            input.value = '';
+            muatTugas();
+        });
+
+        async function ubahStatus(id, judul, statusSekarang) {
+            const statusBaru = statusSekarang === 'selesai' ? 'belum' : 'selesai';
+            await fetch(`/tugas/${id}`, {
+                method: 'PUT',
+                headers: authHeaders(),
+                body: JSON.stringify({ judul, status: statusBaru })
+            });
+            muatTugas();
+        }
+
+        async function hapusTugas(id) {
+            await fetch(`/tugas/${id}`, {
+                method: 'DELETE',
+                headers: authHeaders()
+            });
+            muatTugas();
+        }
+
+        cekStatusLogin();
+    </script>
+</body>
+</html>
